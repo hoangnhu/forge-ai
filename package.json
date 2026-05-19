@@ -1,6 +1,6 @@
 {
   "name": "forge-ai-rules",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Reusable AI agents, commands, skills, and architecture references for Cursor, Antigravity, Claude Code, and Codex",
   "type": "module",
   "main": "dist/index.js",
