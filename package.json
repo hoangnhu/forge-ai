@@ -1,5 +1,5 @@
 {
-  "name": "@hoangnhu/forge-ai",
+  "name": "forge-ai-rules",
   "version": "1.0.0",
   "description": "Reusable AI agents, commands, skills, and architecture references for Cursor, Antigravity, Claude Code, and Codex",
   "type": "module",
