@@ -1,11 +1,11 @@
 {
-  "name": "moicle",
-  "version": "1.7.0",
-  "description": "Reusable AI agents, commands, skills, and architecture references for Claude Code",
+  "name": "aicode-skills",
+  "version": "1.0.0",
+  "description": "Reusable AI agents, commands, skills, and architecture references for Cursor, Antigravity, Claude Code, and Codex",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
-    "moicle": "./bin/cli.js"
+    "aicode": "./bin/cli.js"
   },
   "scripts": {
     "build": "tsc",
