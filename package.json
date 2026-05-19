@@ -1,11 +1,11 @@
 {
-  "name": "aicode-skills",
+  "name": "forge-ai",
   "version": "1.0.0",
   "description": "Reusable AI agents, commands, skills, and architecture references for Cursor, Antigravity, Claude Code, and Codex",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
-    "aicode": "./bin/cli.js"
+    "forge-ai": "./bin/cli.js"
   },
   "scripts": {
     "build": "tsc",
@@ -26,15 +26,15 @@
     "developer-tools",
     "automation"
   ],
-  "author": "phuthuycoding",
+  "author": "hoangnhu",
   "license": "GPL-3.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/phuthuycoding/moicle.git"
+    "url": "git+ssh://git@github.com/hoangnhu/forge-ai.git"
   },
-  "homepage": "https://github.com/phuthuycoding/moicle#readme",
+  "homepage": "https://github.com/hoangnhu/forge-ai#readme",
   "bugs": {
-    "url": "https://github.com/phuthuycoding/moicle/issues"
+    "url": "https://github.com/hoangnhu/forge-ai/issues"
   },
   "engines": {
     "node": ">=18.0.0"
