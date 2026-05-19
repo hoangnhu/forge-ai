@@ -24,8 +24,8 @@ A toolkit to bootstrap and accelerate project development with Claude Code throu
 
 - [x] Claude
 - [x] Codex CLI
-- [ ] Antigravity
-- [ ] Cursor
+- [x] Cursor
+- [x] Antigravity
 - [ ] Windsurf
 
 ## Installation
@@ -43,8 +43,14 @@ moicle install
 # Install for Codex CLI
 moicle install --target codex --global
 
+# Install for Cursor
+moicle install --target cursor --project
+
+# Install for Antigravity
+moicle install --target antigravity --project
+
 # Choose:
-# 1. Pick Claude Code or Codex CLI
+# 1. Pick Claude Code, Codex CLI, Cursor, or Antigravity
 # 2. Pick global or project scope
 ```
 
@@ -57,6 +63,10 @@ moicle install --target codex --global
 | `moicle install --project` | Install to ./.claude/ (copies) |
 | `moicle install --target codex --global` | Install Codex skills + architecture to ~/.codex/ |
 | `moicle install --target codex --project` | Install Codex skills + architecture to ./.codex/ |
+| `moicle install --target cursor --project` | Install Cursor .mdc rules to ./.cursor/rules/ |
+| `moicle install --target cursor --global` | Install Cursor .mdc rules to ~/.cursor/rules/ |
+| `moicle install --target antigravity --project` | Install Antigravity rules to ./.gemini/rules/ |
+| `moicle install --target antigravity --global` | Install Antigravity rules to ~/.gemini/rules/ |
 | `moicle list` | List all installed items |
 | `moicle status` | Show enabled/disabled status |
 | `moicle enable <item>` | Enable an agent/command/skill |

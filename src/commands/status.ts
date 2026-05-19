@@ -1,7 +1,7 @@
 import chalk from 'chalk';
 import fs from 'fs';
 import path from 'path';
-import type { CommandOptions, ItemType, Scope } from '../types.js';
+import type { CommandOptions, EditorTarget, ItemType, Scope } from '../types.js';
 import { getTargets, isDisabled } from '../utils/config.js';
 import {
   EDITOR_CONFIGS,
@@ -156,6 +156,41 @@ const showTargetsStatus = (): void => {
   console.log('');
 };
 
+const showEditorRulesStatus = (target: EditorTarget, scope: Scope = 'global'): void => {
+  const config = EDITOR_CONFIGS[target];
+  const targetDir = getEditorDir(target, scope);
+  const label = scope === 'global'
+    ? `Global (${config.globalDir.replace(process.env.HOME || process.env.USERPROFILE || '~', '~')}/)`
+    : `Project (${path.relative(process.cwd(), targetDir)}/)`;
+
+  console.log(chalk.cyan(`>>> ${config.name} - ${label}`));
+  console.log('');
+
+  if (!fs.existsSync(targetDir)) {
+    console.log(chalk.gray('  Not installed'));
+    console.log('');
+    return;
+  }
+
+  const rulesDir = path.join(targetDir, 'rules');
+  if (fs.existsSync(rulesDir)) {
+    const ruleItems = listItems(rulesDir).filter((i) => i.name.startsWith('moicle-'));
+    const agents = ruleItems.filter((i) => !i.name.startsWith('moicle-skill-') && !i.name.startsWith('moicle-cmd-'));
+    const skills = ruleItems.filter((i) => i.name.startsWith('moicle-skill-'));
+    const commands = ruleItems.filter((i) => i.name.startsWith('moicle-cmd-'));
+
+    console.log(`  ${chalk.green('Agent rules:')} ${agents.length}`);
+    console.log(`  ${chalk.green('Skill rules:')} ${skills.length}`);
+    console.log(`  ${chalk.green('Command rules:')} ${commands.length}`);
+  } else {
+    console.log(chalk.gray('  No rules installed'));
+  }
+
+  const archItems = listItems(path.join(targetDir, 'architecture'));
+  console.log(`  ${chalk.green('Architecture docs:')} ${archItems.length}`);
+  console.log('');
+};
+
 export const statusCommand = async (options: CommandOptions): Promise<void> => {
   printHeader();
 
@@ -169,6 +204,18 @@ export const statusCommand = async (options: CommandOptions): Promise<void> => {
     } else {
       showCodexStatus('global');
       showCodexStatus('project');
+    }
+    return;
+  }
+
+  if (options.target === 'cursor' || options.target === 'antigravity') {
+    if (options.global) {
+      showEditorRulesStatus(options.target, 'global');
+    } else if (options.project) {
+      showEditorRulesStatus(options.target, 'project');
+    } else {
+      showEditorRulesStatus(options.target, 'global');
+      showEditorRulesStatus(options.target, 'project');
     }
     return;
   }

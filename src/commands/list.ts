@@ -1,15 +1,17 @@
 import chalk from 'chalk';
 import fs from 'fs';
 import path from 'path';
-import type { CommandOptions, ItemType, Scope } from '../types.js';
+import type { CommandOptions, EditorTarget, ItemType, Scope } from '../types.js';
 import { isDisabled } from '../utils/config.js';
 import {
+  EDITOR_CONFIGS,
   listItems,
   getAgentsDir,
   getCommandsDir,
   getSkillsDir,
   getClaudeDir,
   getCodexDir,
+  getEditorDir,
 } from '../utils/symlink.js';
 
 const printHeader = (): void => {
@@ -84,7 +86,7 @@ const printPlainItems = (items: ReturnType<typeof listItems>, label: string): vo
   }
 
   for (const item of items) {
-    console.log(`  ${chalk.green('●')} ${chalk.white(item.name.replace('.md', '').replace('.disabled', ''))}`);
+    console.log(`  ${chalk.green('●')} ${chalk.white(item.name.replace('.mdc', '').replace('.md', '').replace('.disabled', ''))}`);
   }
 };
 
@@ -111,6 +113,47 @@ const listCodexScope = (scope: Scope): void => {
   console.log('');
 };
 
+const listEditorRulesScope = (target: EditorTarget, scope: Scope): void => {
+  const config = EDITOR_CONFIGS[target];
+  const targetDir = getEditorDir(target, scope);
+  const label = scope === 'global'
+    ? `Global (${config.globalDir.replace(process.env.HOME || process.env.USERPROFILE || '~', '~')}/)`
+    : `Project (${path.relative(process.cwd(), targetDir)}/)`;
+
+  console.log(chalk.cyan(`>>> ${config.name} - ${label}`));
+  console.log('');
+
+  if (!fs.existsSync(targetDir)) {
+    console.log(chalk.gray('  Not installed'));
+    console.log('');
+    return;
+  }
+
+  const rulesDir = path.join(targetDir, 'rules');
+  if (fs.existsSync(rulesDir)) {
+    const ruleItems = listItems(rulesDir).filter((i) => i.name.startsWith('moicle-'));
+    const agents = ruleItems.filter((i) => !i.name.startsWith('moicle-skill-') && !i.name.startsWith('moicle-cmd-'));
+    const skills = ruleItems.filter((i) => i.name.startsWith('moicle-skill-'));
+    const commands = ruleItems.filter((i) => i.name.startsWith('moicle-cmd-'));
+
+    console.log(chalk.yellow('  Agents:'));
+    printPlainItems(agents, 'agents');
+    console.log('');
+
+    console.log(chalk.yellow('  Skills:'));
+    printPlainItems(skills, 'skills');
+    console.log('');
+
+    console.log(chalk.yellow('  Commands:'));
+    printPlainItems(commands, 'commands');
+    console.log('');
+  }
+
+  console.log(chalk.yellow('  Architecture:'));
+  printPlainItems(listItems(path.join(targetDir, 'architecture')), 'architecture docs');
+  console.log('');
+};
+
 export const listCommand = async (options: CommandOptions): Promise<void> => {
   printHeader();
 
@@ -122,6 +165,18 @@ export const listCommand = async (options: CommandOptions): Promise<void> => {
     } else {
       listCodexScope('global');
       listCodexScope('project');
+    }
+    return;
+  }
+
+  if (options.target === 'cursor' || options.target === 'antigravity') {
+    if (options.global) {
+      listEditorRulesScope(options.target, 'global');
+    } else if (options.project) {
+      listEditorRulesScope(options.target, 'project');
+    } else {
+      listEditorRulesScope(options.target, 'global');
+      listEditorRulesScope(options.target, 'project');
     }
     return;
   }

@@ -146,6 +146,49 @@ const uninstallCodexScope = async (scope: Scope): Promise<void> => {
   console.log(chalk.green(`✓ ${label} Codex uninstall complete!`));
 };
 
+const uninstallEditorRules = async (target: EditorTarget, scope: Scope): Promise<void> => {
+  const config = getEditorConfig(target);
+  const label = scope === 'global' ? 'Global' : 'Project';
+  const targetDir = getEditorDir(target, scope);
+  const spinner = ora(`Uninstalling ${config.name} assets from ${label.toLowerCase()} scope...`).start();
+
+  let removed = 0;
+
+  // Remove rules directory files with moicle- prefix
+  const rulesDir = path.join(targetDir, 'rules');
+  if (fs.existsSync(rulesDir)) {
+    const items = listItems(rulesDir);
+    for (const item of items) {
+      if (item.name.startsWith('moicle-')) {
+        const result = removeItem(item.path);
+        if (result.status === 'removed') removed++;
+      }
+    }
+  }
+
+  // Remove architecture directory
+  const archDir = path.join(targetDir, 'architecture');
+  if (fs.existsSync(archDir)) {
+    const managed = getCodexManagedNames();
+    for (const name of managed.architecture) {
+      const result = removeItem(path.join(archDir, name));
+      if (result.status === 'removed') removed++;
+    }
+  }
+
+  // Remove legacy rules file if present
+  if (config.rulesFile) {
+    const rulesFilePath = path.join(targetDir, config.rulesFile);
+    if (fs.existsSync(rulesFilePath)) {
+      const result = removeItem(rulesFilePath);
+      if (result.status === 'removed') removed++;
+    }
+  }
+
+  spinner.succeed(`Removed ${removed} ${config.name} items from ${label.toLowerCase()} scope`);
+  console.log(chalk.green(`✓ ${label} ${config.name} uninstall complete!`));
+};
+
 const uninstallForOtherEditor = async (target: EditorTarget): Promise<void> => {
   const config = getEditorConfig(target);
   const spinner = ora(`Uninstalling from ${config.name}...`).start();
@@ -171,7 +214,9 @@ const uninstallForOtherEditor = async (target: EditorTarget): Promise<void> => {
 
 const showTargetMenu = async (): Promise<EditorTarget> => {
   const installedTargets = getTargets();
-  const availableTargets = installedTargets.length > 0 ? installedTargets : (['claude', 'codex'] as EditorTarget[]);
+  const availableTargets = installedTargets.length > 0
+    ? installedTargets
+    : (['claude', 'codex', 'cursor', 'antigravity'] as EditorTarget[]);
 
   const { target } = await inquirer.prompt([
     {
@@ -189,10 +234,10 @@ const showTargetMenu = async (): Promise<EditorTarget> => {
 };
 
 const showInteractiveMenu = async (
-  target: 'claude' | 'codex'
+  target: EditorTarget
 ): Promise<'global' | 'project' | 'all'> => {
-  const globalPath = target === 'claude' ? '~/.claude/' : '~/.codex/';
-  const projectPath = target === 'claude' ? './.claude/' : './.codex/';
+  const config = EDITOR_CONFIGS[target];
+  const globalPath = config.globalDir.replace(process.env.HOME || process.env.USERPROFILE || '~', '~') + '/';
 
   const { uninstallType } = await inquirer.prompt([
     {
@@ -201,7 +246,7 @@ const showInteractiveMenu = async (
       message: 'Where would you like to uninstall from?',
       choices: [
         { name: `Global (${globalPath})`, value: 'global' },
-        { name: `Project (${projectPath})`, value: 'project' },
+        { name: `Project`, value: 'project' },
         { name: 'Both', value: 'all' },
       ],
     },
@@ -230,7 +275,7 @@ export const uninstallCommand = async (options: CommandOptions): Promise<void> =
   const targets = options.target ? [options.target] : [await showTargetMenu()];
 
   for (const target of targets) {
-    if (target === 'claude' || target === 'codex') {
+    if (target === 'claude' || target === 'codex' || target === 'cursor' || target === 'antigravity') {
       let uninstallType: 'global' | 'project' | 'all';
 
       if (options.global) {
@@ -243,29 +288,31 @@ export const uninstallCommand = async (options: CommandOptions): Promise<void> =
         uninstallType = await showInteractiveMenu(target);
       }
 
+      const uninstallForScope = async (scope: Scope): Promise<void> => {
+        switch (target) {
+          case 'claude':
+            await uninstallScope(scope);
+            break;
+          case 'codex':
+            await uninstallCodexScope(scope);
+            break;
+          case 'cursor':
+          case 'antigravity':
+            await uninstallEditorRules(target, scope);
+            break;
+        }
+      };
+
       switch (uninstallType) {
         case 'global':
-          if (target === 'claude') {
-            await uninstallScope('global');
-          } else {
-            await uninstallCodexScope('global');
-          }
+          await uninstallForScope('global');
           break;
         case 'project':
-          if (target === 'claude') {
-            await uninstallScope('project');
-          } else {
-            await uninstallCodexScope('project');
-          }
+          await uninstallForScope('project');
           break;
         case 'all':
-          if (target === 'claude') {
-            await uninstallScope('global');
-            await uninstallScope('project');
-          } else {
-            await uninstallCodexScope('global');
-            await uninstallCodexScope('project');
-          }
+          await uninstallForScope('global');
+          await uninstallForScope('project');
           break;
       }
 

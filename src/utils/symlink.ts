@@ -39,10 +39,9 @@ export const EDITOR_CONFIGS: Record<EditorTarget, EditorConfig> = {
     agentsDir: 'rules',
     commandsDir: 'rules',
     skillsDir: 'rules',
-    rulesFile: 'AGENTS.md',
     supportsAgents: true,
-    supportsCommands: false,
-    supportsSkills: false,
+    supportsCommands: true,
+    supportsSkills: true,
   },
   windsurf: {
     name: 'Windsurf',
@@ -58,13 +57,12 @@ export const EDITOR_CONFIGS: Record<EditorTarget, EditorConfig> = {
   antigravity: {
     name: 'Antigravity',
     globalDir: path.join(os.homedir(), '.gemini'),
-    agentsDir: '.',
-    commandsDir: '.',
-    skillsDir: '.',
-    rulesFile: 'GEMINI.md',
+    agentsDir: 'rules',
+    commandsDir: 'rules',
+    skillsDir: 'rules',
     supportsAgents: true,
-    supportsCommands: false,
-    supportsSkills: false,
+    supportsCommands: true,
+    supportsSkills: true,
   },
 };
 
@@ -89,7 +87,10 @@ export const getEditorDir = (target: EditorTarget, scope: Scope = 'global'): str
   if (target === 'windsurf') {
     return path.join(process.cwd(), '.windsurf', 'rules');
   }
-  return path.join(process.cwd(), '.gemini');
+  if (target === 'antigravity') {
+    return path.join(process.cwd(), '.gemini');
+  }
+  return path.join(process.cwd(), '.claude');
 };
 
 export const getEditorAgentsDir = (target: EditorTarget, scope: Scope = 'global'): string => {
@@ -310,7 +311,7 @@ export const getDirs = (dir: string): string[] => {
   return dirs;
 };
 
-const getEditorPaths = (target: EditorTarget): { globalPath: string; projectPath: string } => {
+export const getEditorPaths = (target: EditorTarget): { globalPath: string; projectPath: string } => {
   switch (target) {
     case 'cursor':
       return { globalPath: '~/.cursor', projectPath: '.cursor' };
@@ -325,22 +326,70 @@ const getEditorPaths = (target: EditorTarget): { globalPath: string; projectPath
   }
 };
 
+export const rewritePathsForEditor = (content: string, target: EditorTarget): string => {
+  const editorPaths = getEditorPaths(target);
+  return content
+    .replace(/~\/\.claude\//g, `${editorPaths.globalPath}/`)
+    .replace(/\.claude\//g, `${editorPaths.projectPath}/`);
+};
+
+export const extractFrontmatter = (
+  content: string
+): { frontmatter: string | null; body: string; description?: string; name?: string } => {
+  const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  if (!match) {
+    return { frontmatter: null, body: content };
+  }
+
+  const frontmatter = match[1];
+  const body = match[2];
+  const descriptionMatch = frontmatter.match(/^description:\s*(.+)$/m);
+  const nameMatch = frontmatter.match(/^name:\s*(.+)$/m);
+
+  return {
+    frontmatter,
+    body,
+    description: descriptionMatch?.[1]?.trim(),
+    name: nameMatch?.[1]?.trim(),
+  };
+};
+
+export const buildCursorMdcFile = (
+  name: string,
+  description: string,
+  body: string,
+  alwaysApply = false,
+  globs?: string[]
+): string => {
+  let frontmatter = `---\ndescription: ${description}\n`;
+  if (globs && globs.length > 0) {
+    frontmatter += `globs: ${JSON.stringify(globs)}\n`;
+  }
+  frontmatter += `alwaysApply: ${alwaysApply}\n---\n\n`;
+  return frontmatter + body;
+};
+
+export const buildAntigravityRuleFile = (
+  name: string,
+  description: string,
+  body: string,
+): string => {
+  return `# ${name}\n\n> ${description}\n\n${body}`;
+};
+
 export const mergeAgentsToFile = (targetFile: string, target: EditorTarget): FileResult => {
   const name = path.basename(targetFile);
 
   try {
     const developersDir = path.join(ASSETS_DIR, 'agents', 'developers');
     const utilitiesDir = path.join(ASSETS_DIR, 'agents', 'utilities');
-    const editorPaths = getEditorPaths(target);
 
     let content = '# MoiCle Agents\n\n';
     content += 'This file contains all available agents from MoiCle.\n\n';
 
     const processAgentFile = (filePath: string): string => {
       let fileContent = fs.readFileSync(filePath, 'utf-8');
-
-      fileContent = fileContent.replace(/~\/\.claude\//g, `${editorPaths.globalPath}/`);
-      fileContent = fileContent.replace(/\.claude\//g, `${editorPaths.projectPath}/`);
+      fileContent = rewritePathsForEditor(fileContent, target);
 
       const agentName = path.basename(filePath, '.md');
       return `## @${agentName}\n\n${fileContent}\n\n---\n\n`;

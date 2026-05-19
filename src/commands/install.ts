@@ -22,6 +22,10 @@ import {
   getFiles,
   getDirs,
   mergeAgentsToFile,
+  extractFrontmatter,
+  buildCursorMdcFile,
+  buildAntigravityRuleFile,
+  rewritePathsForEditor,
 } from '../utils/symlink.js';
 import { addTarget } from '../utils/config.js';
 
@@ -237,24 +241,8 @@ description: ${description}
 ${body}
 `;
 
-const extractFrontmatter = (
-  content: string
-): { frontmatter: string | null; body: string; description?: string } => {
-  const match = content.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
-  if (!match) {
-    return { frontmatter: null, body: content };
-  }
 
-  const frontmatter = match[1];
-  const body = match[2];
-  const descriptionMatch = frontmatter.match(/^description:\s*(.+)$/m);
 
-  return {
-    frontmatter,
-    body,
-    description: descriptionMatch?.[1]?.trim(),
-  };
-};
 
 const installGeneratedCodexSkill = (
   targetSkillsDir: string,
@@ -409,6 +397,8 @@ const showTargetMenu = async (): Promise<EditorTarget> => {
       choices: [
         { name: 'Claude Code', value: 'claude' },
         { name: 'Codex CLI', value: 'codex' },
+        { name: 'Cursor', value: 'cursor' },
+        { name: 'Antigravity', value: 'antigravity' },
       ],
     },
   ]);
@@ -416,11 +406,13 @@ const showTargetMenu = async (): Promise<EditorTarget> => {
   return target;
 };
 
-const showInteractiveMenu = async (
-  target: 'claude' | 'codex'
+const showInteractiveMenuForTarget = async (
+  target: EditorTarget
 ): Promise<'global' | 'project' | 'all'> => {
-  const globalPath = target === 'claude' ? '~/.claude/' : '~/.codex/';
-  const projectPath = target === 'claude' ? './.claude/' : './.codex/';
+  const config = EDITOR_CONFIGS[target];
+  const globalPath = config.globalDir.replace(process.env.HOME || process.env.USERPROFILE || '~', '~') + '/';
+  const projectDir = getEditorDir(target, 'project');
+  const projectPath = path.relative(process.cwd(), projectDir) + '/';
 
   const { installType } = await inquirer.prompt([
     {
@@ -429,7 +421,7 @@ const showInteractiveMenu = async (
       message: 'Where would you like to install?',
       choices: [
         { name: `Global (${globalPath}) - Available for all projects`, value: 'global' },
-        { name: `Project (${projectPath}) - This project only`, value: 'project' },
+        { name: `Project (./${projectPath}) - This project only`, value: 'project' },
         { name: 'Both - Global and current project', value: 'all' },
       ],
     },
@@ -438,7 +430,7 @@ const showInteractiveMenu = async (
   return installType;
 };
 
-const installArchitectureForEditor = (targetDir: string): FileResult[] => {
+const installArchitectureForEditor = (targetDir: string, target: EditorTarget): FileResult[] => {
   const results: FileResult[] = [];
   const archDir = path.join(ASSETS_DIR, 'architecture');
   const targetArchDir = path.join(targetDir, 'architecture');
@@ -448,13 +440,200 @@ const installArchitectureForEditor = (targetDir: string): FileResult[] => {
   if (fs.existsSync(archDir)) {
     const files = getFiles(archDir);
     for (const file of files) {
-      const target = path.join(targetArchDir, path.basename(file));
-      const result = copyFile(file, target);
-      results.push(result);
+      const targetPath = path.join(targetArchDir, path.basename(file));
+      const content = rewritePathsForEditor(fs.readFileSync(file, 'utf-8'), target);
+
+      if (fs.existsSync(targetPath)) {
+        if (fs.readFileSync(targetPath, 'utf-8') === content) {
+          results.push({ status: 'exists', name: path.basename(file) });
+          continue;
+        }
+        fs.writeFileSync(targetPath, content);
+        results.push({ status: 'updated', name: path.basename(file) });
+        continue;
+      }
+
+      fs.writeFileSync(targetPath, content);
+      results.push({ status: 'created', name: path.basename(file) });
     }
   }
 
   return results;
+};
+
+const writeRuleFile = (
+  targetFile: string,
+  content: string,
+  name: string
+): FileResult => {
+  ensureDir(path.dirname(targetFile));
+
+  if (fs.existsSync(targetFile)) {
+    if (fs.readFileSync(targetFile, 'utf-8') === content) {
+      return { status: 'exists', name };
+    }
+    fs.writeFileSync(targetFile, content);
+    return { status: 'updated', name };
+  }
+
+  fs.writeFileSync(targetFile, content);
+  return { status: 'created', name };
+};
+
+const installCursorScope = async (scope: Scope): Promise<void> => {
+  const isGlobal = scope === 'global';
+  const label = isGlobal ? 'Global' : 'Project';
+  const targetDir = getEditorDir('cursor', scope);
+  const rulesDir = path.join(targetDir, 'rules');
+
+  console.log('');
+  console.log(chalk.cyan(`>>> ${label} Cursor Installation`));
+  console.log(chalk.gray(`    Target: ${targetDir}`));
+  console.log('');
+
+  ensureDir(rulesDir);
+
+  // Install agents as .mdc files
+  const agentResults: FileResult[] = [];
+  for (const dirName of ['developers', 'utilities']) {
+    const sourceDir = path.join(ASSETS_DIR, 'agents', dirName);
+    if (!fs.existsSync(sourceDir)) continue;
+
+    for (const file of getFiles(sourceDir)) {
+      const rawContent = fs.readFileSync(file, 'utf-8');
+      const parsed = extractFrontmatter(rawContent);
+      const name = parsed.name || path.basename(file, '.md');
+      const description = parsed.description || `MoiCle ${dirName.slice(0, -1)} agent: ${name}`;
+      const body = rewritePathsForEditor(parsed.body.trimStart(), 'cursor');
+      const mdcContent = buildCursorMdcFile(name, description, body);
+      agentResults.push(writeRuleFile(path.join(rulesDir, `moicle-${name}.mdc`), mdcContent, name));
+    }
+  }
+  console.log(chalk.green(`  ✓ Agents installed as .mdc rules to ${chalk.cyan(rulesDir)}`));
+  printSummary(agentResults);
+
+  // Install skills as .mdc files
+  const skillResults: FileResult[] = [];
+  const skillsDir = path.join(ASSETS_DIR, 'skills');
+  if (fs.existsSync(skillsDir)) {
+    for (const dir of getDirs(skillsDir)) {
+      const skillFiles = getFiles(dir, 8);
+      for (const file of skillFiles) {
+        const rawContent = fs.readFileSync(file, 'utf-8');
+        const parsed = extractFrontmatter(rawContent);
+        const skillName = parsed.name || path.basename(dir);
+        const description = parsed.description || `MoiCle skill: ${skillName}`;
+        const body = rewritePathsForEditor(parsed.body.trimStart(), 'cursor');
+        const mdcContent = buildCursorMdcFile(skillName, description, body);
+        skillResults.push(writeRuleFile(path.join(rulesDir, `moicle-skill-${skillName}.mdc`), mdcContent, skillName));
+      }
+    }
+  }
+  console.log(chalk.green(`  ✓ Skills installed as .mdc rules to ${chalk.cyan(rulesDir)}`));
+  printSummary(skillResults);
+
+  // Install commands as .mdc files
+  const cmdResults: FileResult[] = [];
+  const commandsDir = path.join(ASSETS_DIR, 'commands');
+  if (fs.existsSync(commandsDir)) {
+    for (const file of getFiles(commandsDir)) {
+      const rawContent = fs.readFileSync(file, 'utf-8');
+      const parsed = extractFrontmatter(rawContent);
+      const name = parsed.name || path.basename(file, '.md');
+      const description = parsed.description || `MoiCle command: ${name}`;
+      const body = rewritePathsForEditor(parsed.body.trimStart(), 'cursor');
+      const mdcContent = buildCursorMdcFile(name, description, body);
+      cmdResults.push(writeRuleFile(path.join(rulesDir, `moicle-cmd-${name}.mdc`), mdcContent, name));
+    }
+  }
+  console.log(chalk.green(`  ✓ Commands installed as .mdc rules to ${chalk.cyan(rulesDir)}`));
+  printSummary(cmdResults);
+
+  // Install architecture
+  const archResults = installArchitectureForEditor(targetDir, 'cursor');
+  console.log(chalk.green(`  ✓ Architecture installed to ${chalk.cyan(targetDir + '/architecture')}`));
+  printSummary(archResults);
+
+  console.log('');
+  console.log(chalk.green(`✓ ${label} Cursor installation complete!`));
+};
+
+const installAntigravityScope = async (scope: Scope): Promise<void> => {
+  const isGlobal = scope === 'global';
+  const label = isGlobal ? 'Global' : 'Project';
+  const targetDir = getEditorDir('antigravity', scope);
+  const rulesDir = path.join(targetDir, 'rules');
+
+  console.log('');
+  console.log(chalk.cyan(`>>> ${label} Antigravity Installation`));
+  console.log(chalk.gray(`    Target: ${targetDir}`));
+  console.log('');
+
+  ensureDir(rulesDir);
+
+  // Install agents as rule markdown files
+  const agentResults: FileResult[] = [];
+  for (const dirName of ['developers', 'utilities']) {
+    const sourceDir = path.join(ASSETS_DIR, 'agents', dirName);
+    if (!fs.existsSync(sourceDir)) continue;
+
+    for (const file of getFiles(sourceDir)) {
+      const rawContent = fs.readFileSync(file, 'utf-8');
+      const parsed = extractFrontmatter(rawContent);
+      const name = parsed.name || path.basename(file, '.md');
+      const description = parsed.description || `MoiCle ${dirName.slice(0, -1)} agent: ${name}`;
+      const body = rewritePathsForEditor(parsed.body.trimStart(), 'antigravity');
+      const ruleContent = buildAntigravityRuleFile(name, description, body);
+      agentResults.push(writeRuleFile(path.join(rulesDir, `moicle-${name}.md`), ruleContent, name));
+    }
+  }
+  console.log(chalk.green(`  ✓ Agents installed as rules to ${chalk.cyan(rulesDir)}`));
+  printSummary(agentResults);
+
+  // Install skills as rule files
+  const skillResults: FileResult[] = [];
+  const skillsDir = path.join(ASSETS_DIR, 'skills');
+  if (fs.existsSync(skillsDir)) {
+    for (const dir of getDirs(skillsDir)) {
+      const skillFiles = getFiles(dir, 8);
+      for (const file of skillFiles) {
+        const rawContent = fs.readFileSync(file, 'utf-8');
+        const parsed = extractFrontmatter(rawContent);
+        const skillName = parsed.name || path.basename(dir);
+        const description = parsed.description || `MoiCle skill: ${skillName}`;
+        const body = rewritePathsForEditor(parsed.body.trimStart(), 'antigravity');
+        const ruleContent = buildAntigravityRuleFile(skillName, description, body);
+        skillResults.push(writeRuleFile(path.join(rulesDir, `moicle-skill-${skillName}.md`), ruleContent, skillName));
+      }
+    }
+  }
+  console.log(chalk.green(`  ✓ Skills installed as rules to ${chalk.cyan(rulesDir)}`));
+  printSummary(skillResults);
+
+  // Install commands as rule files
+  const cmdResults: FileResult[] = [];
+  const commandsDir = path.join(ASSETS_DIR, 'commands');
+  if (fs.existsSync(commandsDir)) {
+    for (const file of getFiles(commandsDir)) {
+      const rawContent = fs.readFileSync(file, 'utf-8');
+      const parsed = extractFrontmatter(rawContent);
+      const name = parsed.name || path.basename(file, '.md');
+      const description = parsed.description || `MoiCle command: ${name}`;
+      const body = rewritePathsForEditor(parsed.body.trimStart(), 'antigravity');
+      const ruleContent = buildAntigravityRuleFile(name, description, body);
+      cmdResults.push(writeRuleFile(path.join(rulesDir, `moicle-cmd-${name}.md`), ruleContent, name));
+    }
+  }
+  console.log(chalk.green(`  ✓ Commands installed as rules to ${chalk.cyan(rulesDir)}`));
+  printSummary(cmdResults);
+
+  // Install architecture
+  const archResults = installArchitectureForEditor(targetDir, 'antigravity');
+  console.log(chalk.green(`  ✓ Architecture installed to ${chalk.cyan(targetDir + '/architecture')}`));
+  printSummary(archResults);
+
+  console.log('');
+  console.log(chalk.green(`✓ ${label} Antigravity installation complete!`));
 };
 
 const installForOtherEditor = async (
@@ -472,7 +651,7 @@ const installForOtherEditor = async (
   const targetDir = getEditorDir(target, scope);
   ensureDir(targetDir);
 
-  const archResults = installArchitectureForEditor(targetDir);
+  const archResults = installArchitectureForEditor(targetDir, target);
   results.push(...archResults);
   console.log(chalk.green(`  ✓ Architecture installed to ${chalk.cyan(targetDir + '/architecture')}`));
 
@@ -529,7 +708,7 @@ export const installCommand = async (options: CommandOptions): Promise<void> => 
   for (const target of targets) {
     addTarget(target);
 
-    if (target === 'claude' || target === 'codex') {
+    if (target === 'claude' || target === 'codex' || target === 'cursor' || target === 'antigravity') {
       let installType: 'global' | 'project' | 'all';
 
       if (options.global) {
@@ -539,32 +718,36 @@ export const installCommand = async (options: CommandOptions): Promise<void> => 
       } else if (options.all) {
         installType = 'all';
       } else {
-        installType = await showInteractiveMenu(target);
+        installType = await showInteractiveMenuForTarget(target);
       }
+
+      const installForScope = async (scope: Scope): Promise<void> => {
+        switch (target) {
+          case 'claude':
+            await installScope(scope, scope === 'global' ? useSymlink : false);
+            break;
+          case 'codex':
+            await installCodexScope(scope);
+            break;
+          case 'cursor':
+            await installCursorScope(scope);
+            break;
+          case 'antigravity':
+            await installAntigravityScope(scope);
+            break;
+        }
+      };
 
       switch (installType) {
         case 'global':
-          if (target === 'claude') {
-            await installScope('global', useSymlink);
-          } else {
-            await installCodexScope('global');
-          }
+          await installForScope('global');
           break;
         case 'project':
-          if (target === 'claude') {
-            await installScope('project', false);
-          } else {
-            await installCodexScope('project');
-          }
+          await installForScope('project');
           break;
         case 'all':
-          if (target === 'claude') {
-            await installScope('global', useSymlink);
-            await installScope('project', false);
-          } else {
-            await installCodexScope('global');
-            await installCodexScope('project');
-          }
+          await installForScope('global');
+          await installForScope('project');
           break;
       }
     } else {
@@ -599,12 +782,30 @@ export const installCommand = async (options: CommandOptions): Promise<void> => 
   if (targets.includes('codex')) {
     console.log(chalk.bold('  Codex CLI:'));
     console.log(chalk.gray('    Skills installed under ~/.codex/skills or ./.codex/skills'));
-    console.log(chalk.gray('    Architecture docs installed under ~/.codex/architecture or ./.codex/architecture'));
+    console.log(chalk.gray('    Architecture docs under ~/.codex/architecture or ./.codex/architecture'));
     console.log(chalk.gray('    Restart Codex after global skill installation to pick up new skills'));
     console.log('');
   }
 
-  const otherTargets = targets.filter((t) => t !== 'claude' && t !== 'codex');
+  if (targets.includes('cursor')) {
+    console.log(chalk.bold('  Cursor:'));
+    console.log(chalk.gray('    Rule files (.mdc) installed to .cursor/rules/'));
+    console.log(chalk.gray('    Agents, skills, and commands available as context-aware rules'));
+    console.log(chalk.gray('    Architecture docs under .cursor/architecture/'));
+    console.log('');
+  }
+
+  if (targets.includes('antigravity')) {
+    console.log(chalk.bold('  Antigravity:'));
+    console.log(chalk.gray('    Rule files (.md) installed to .gemini/rules/'));
+    console.log(chalk.gray('    Agents, skills, and commands available as rules'));
+    console.log(chalk.gray('    Architecture docs under .gemini/architecture/'));
+    console.log('');
+  }
+
+  const otherTargets = targets.filter(
+    (t) => t !== 'claude' && t !== 'codex' && t !== 'cursor' && t !== 'antigravity'
+  );
   if (otherTargets.length > 0) {
     console.log(chalk.bold('  Other Editors:'));
     for (const target of otherTargets) {
